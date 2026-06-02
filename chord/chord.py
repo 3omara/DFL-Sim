@@ -11,6 +11,8 @@ from address import Address, inrange
 from remote import Remote
 from settings import *
 from network import *
+from abc import ABC, abstractmethod
+from trainer.model import Model
 
 def repeat_and_sleep(sleep_time):
 	def decorator(func):
@@ -24,6 +26,14 @@ def repeat_and_sleep(sleep_time):
 					return
 		return inner
 	return decorator
+
+# def delay(sleep_time):
+# 	def decorator(func):
+# 		def inner(self, *args, **kwargs):
+# 			time.sleep(sleep_time)
+# 			return func(self, *args, **kwargs)
+# 		return inner
+# 	return decorator
 
 def retry_on_socket_error(retry_limit):
 	def decorator(func):
@@ -55,8 +65,8 @@ class Daemon(threading.Thread):
 		getattr(self.obj_, self.method_)()
 
 # class representing a local peer
-class Local(object):
-	def __init__(self, local_address, remote_address = None):
+class Local(ABC):
+	def __init__(self, local_address, bandwidth, remote_address = None, data = None):
 		self.address_ = local_address
 		self.shutdown_ = False
 		# list of successors
@@ -67,7 +77,13 @@ class Local(object):
 		self.daemons_ = {}
 		# initially no commands
 		self.command_ = []
+		self.data = data # Model
+		self.buffer = [] # Received models
+		self.bandwidth = bandwidth # bps
 
+	@abstractmethod
+	def model_exchange(self):
+		pass
 	
 	# is this id within our range?
 	def is_ours(self, id):
@@ -102,7 +118,7 @@ class Local(object):
 
 	def join(self, remote_address = None):
 		# initially just set successor
-		self.finger_ = map(lambda x: None, range(LOGSIZE))
+		self.finger_ = list(map(lambda x: None, range(LOGSIZE)))
 
 		self.predecessor_ = None
 
@@ -177,7 +193,7 @@ class Local(object):
 
 	def get_successors(self):
 		self.log("get_successors")
-		return map(lambda node: (node.address_.ip, node.address_.port), self.successors_[:N_SUCCESSORS-1])
+		return list(map(lambda node: (node.address_.ip, node.address_.port), self.successors_[:N_SUCCESSORS-1]))
 
 	def id(self, offset = 0):
 		return (self.address_.__hash__() + offset) % SIZE
@@ -228,11 +244,6 @@ class Local(object):
 				return remote
 		return self
 
-		def push_model(self, id):
-			# placeholder for model routing; resolve the target node first
-			target = self.find_successor(id)
-			return target
-
 	def run(self):
 		# should have a threadpool here :/
 		# listen to incomming connections
@@ -275,6 +286,13 @@ class Local(object):
 				self.notify(Remote(npredecessor))
 			if command == 'get_successors':
 				result = json.dumps(self.get_successors())
+			if command == 'push':
+				time.sleep(data.size_bytes * 8/ self.bandwidth)
+				result = json.dumps(data)
+			if command == 'pull':
+				self.buffer.append(Model(int(request)))
+				result = "Success"
+
 
 			# # or it could be a user specified operation
 			# for t in self.command_:

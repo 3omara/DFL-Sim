@@ -26,7 +26,7 @@ def requires_connection(func):
 
 
 # class representing a remote peer
-class Remote(object):
+class Remote:
     def __init__(self, remote_address):
         self.address_ = remote_address
         self.mutex_ = threading.Lock()
@@ -40,19 +40,16 @@ class Remote(object):
         self.socket_ = None
 
     def __str__(self):
-        return "Remote %s" % self.address_
+        return f"Remote {self.address_}"
 
     def id(self, offset=0):
         return (self.address_.__hash__() + offset) % SIZE
 
+    @requires_connection
     def send(self, msg):
         self.socket_.sendall(msg + "\r\n")
         self.last_msg_send_ = msg
         # print "send: %s <%s>" % (msg, self.address_)
-
-    def recv(self):
-        # we use to have more complicated logic here
-        # and we might have again, so I'm not getting rid of this yet
         return read_from_socket(self.socket_)
 
     def ping(self):
@@ -65,61 +62,46 @@ class Remote(object):
         except socket.error:
             return False
 
-    @requires_connection
+    def push(self): # Push your model and prompt the target to pull
+        response = self.send('pull')
+        return json.loads(response) # Success or Failure
+
     def pull(self):
-        self.send('push')
+        response = self.send('push')
+        return json.loads(response) # Model
 
-    @requires_connection
     def command(self, msg):
-        self.send(msg)
-        response = self.recv()
-        return response
+        return self.send(msg)
 
-    @requires_connection
     def get_successors(self):
-        self.send('get_successors')
-
-        response = self.recv()
+        response = self.send('get_successors')
         # if our next guy doesn't have successors, return empty list
         if response == "":
             return []
         response = json.loads(response)
-        return map(
+        return list(map(
             lambda address: Remote(Address(address[0], address[1])),
             response
-        )
+        ))
 
-    @requires_connection
     def successor(self):
-        self.send('get_successor')
-
-        response = json.loads(self.recv())
+        response = json.loads(self.send('get_successor'))
         return Remote(Address(response[0], response[1]))
 
-    @requires_connection
     def predecessor(self):
-        self.send('get_predecessor')
-
-        response = self.recv()
+        response = self.send('get_predecessor')
         if response == "":
             return None
         response = json.loads(response)
         return Remote(Address(response[0], response[1]))
 
-    @requires_connection
     def find_successor(self, id):
-        self.send('find_successor %s' % id)
-
-        response = json.loads(self.recv())
+        response = json.loads(self.send(f'find_successor {id}'))
         return Remote(Address(response[0], response[1]))
 
-    @requires_connection
     def closest_preceding_finger(self, id):
-        self.send('closest_preceding_finger %s' % id)
-
-        response = json.loads(self.recv())
+        response = json.loads(self.send(f'closest_preceding_finger {id}'))
         return Remote(Address(response[0], response[1]))
 
-    @requires_connection
     def notify(self, node):
-        self.send('notify %s %s' % (node.address_.ip, node.address_.port))
+        self.send(f'notify {node.address_.ip} {node.address_.port}')

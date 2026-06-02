@@ -1,4 +1,5 @@
 from settings import SIZE
+import hashlib
 
 # Helper function to determine if a key falls within a range
 def inrange(c, a, b):
@@ -11,14 +12,14 @@ def inrange(c, a, b):
 		return a <= c and c < b
 	return a <= c or c < b
 
-class Address(object):
+class Address:
 	def __init__(self, ip, port):
 		self.ip = ip
 		self.port = int(port)
 
 	def __hash__(self):
-		return hash(("%s:%s" % (self.ip, self.port))) % SIZE
-
+		return int(hashlib.sha1((f"{self.ip}:{self.port}").encode()).hexdigest(), 16) % SIZE
+		
 	def __cmp__(self, other):
 		return other.__hash__() < self.__hash__()
 
@@ -26,4 +27,4 @@ class Address(object):
 		return other.__hash__() == self.__hash__()
 
 	def __str__(self):
-		return "[\"%s\", %s]" % (self.ip, self.port)
+		return f"[\"{self.ip}\", {self.port}]"
