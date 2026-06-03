@@ -1,4 +1,4 @@
-from settings import SIZE
+from chord.settings import SIZE
 import hashlib
 
 # Helper function to determine if a key falls within a range
@@ -20,8 +20,8 @@ class Address:
 	def __hash__(self):
 		return int(hashlib.sha1((f"{self.ip}:{self.port}").encode()).hexdigest(), 16) % SIZE
 		
-	def __cmp__(self, other):
-		return other.__hash__() < self.__hash__()
+	def __lt__(self, other):
+		return self.__hash__() < other.__hash__()
 
 	def __eq__(self, other):
 		return other.__hash__() == self.__hash__()
