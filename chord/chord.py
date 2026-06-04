@@ -104,7 +104,6 @@ class Local:
 		f = open("/tmp/chord.log", "a+")
 		f.write(str(self.id()) + " : " +  info + "\n")
 		f.close()
-	    #print str(self.id()) + " : " +  info
 
 	def start(self):
 		# start the daemons
@@ -131,7 +130,6 @@ class Local:
 			self.finger_[0] = remote.find_successor(self.id())
 		else:
 			self.finger_[0] = self
-		print(f"Node {self.id()}'s successor is {self.finger_[0].id()}")
 		self.log("joined")
 
 	@repeat_and_sleep(STABILIZE_INT)
@@ -169,7 +167,6 @@ class Local:
 		if remote.id() == self.id():
 			return
 		if self.predecessor() == None or \
-		   self.predecessor().id() == self.id() or \
 		   inrange(remote.id(), self.predecessor().id(1), self.id()) or \
 		   not self.predecessor().ping():
 			self.predecessor_ = remote
@@ -297,8 +294,9 @@ class Local:
 				time.sleep(model.size * 8/ self.bandwidth)
 				result = json.dumps(model)
 			if command == 'pull':
-				self.buffer.append(Model(int(request)))
-				result = json.dumps('Success')
+				self.buffer.append(Model.from_disk(int(request)))
+				print(f"{self.id()} received a model from {Address(addr[0], addr[1]).__hash__()}")
+				result = json.dumps(str(True))
 
 
 			# or it could be a user specified operation

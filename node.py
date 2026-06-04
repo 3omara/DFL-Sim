@@ -1,4 +1,5 @@
 import torch
+from CNN import CNN
 
 class node:
     def __init__(self, node_id, data_loader, criterion, optimizer, model_info, device):
@@ -17,7 +18,8 @@ class node:
 
     def train_round(self):
 
-        model = self._load_model()
+        model = CNN()
+        model.load_state_dict(self.model_info.load_state_dict())
         model.train()
         
         try :
@@ -36,11 +38,13 @@ class node:
         self.total_loss += loss.item()
         self.num_rounds += 1
 
-        self._save_model(model)        
+        self.model_info.save_state_dict(model.state_dict())
+        print(f"LOSS: {loss.item()}")
         return loss.item()
 
     def evaluate(self, test_loader):
-        model = self._load_model()
+        model = CNN()
+        model.load_state_dict(self.model_info.load_state_dict())
         model.eval()
         total_loss = 0
         correct = 0
@@ -61,9 +65,3 @@ class node:
         accuracy = correct / len(test_loader.dataset)
 
         return avg_loss, accuracy
-
-    def _load_model(self):
-        pass
-    
-    def _save_model(self, model):
-        pass

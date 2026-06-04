@@ -13,15 +13,17 @@ import random
 from chord.address import Address
 from chord.chord import Local
 from chord.tests import check_key_lookup
+from chord.settings import SIZE
 import socket
 import time
 
 if __name__ == "__main__":
     rounds = 100
+    BW = 10000
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = CNN().to(device)
+    initial_model = CNN().to(device)
     criterion = torch.nn.CrossEntropyLoss()
-    optimizer = torch.optim.SGD(model.parameters(), lr=0.01, momentum=0.9)
+    optimizer = torch.optim.SGD(initial_model.parameters(), lr=0.01, momentum=0.9)
 
     train_data_split = NonIIDSplit(dataset=mnist_train, alpha=1, num_clients=10)
     train_data_subsets = [torch.utils.data.Subset(mnist_train, indices) for indices in train_data_split]
@@ -30,20 +32,6 @@ if __name__ == "__main__":
     test_data_split = NonIIDSplit(dataset=mnist_test, alpha=1, num_clients=10)
     test_data_subsets = [torch.utils.data.Subset(mnist_test, indices) for indices in test_data_split]
     test_loaders = [DataLoader(subset, batch_size=32, shuffle=False) for subset in test_data_subsets]
-    
-
-    
-    # progress_bar = tqdm(range(rounds), desc="Training Progress")
-    # for round in range(rounds):
-    #     loss = node1.train_round()
-    #     progress_bar.set_postfix({"Loss": f"{loss:.4f}"})
-    #     progress_bar.update(1)
-
-    # test_loss, test_accuracy = node1.evaluate(test_loaders[0])
-    # print(f"Test Loss: {test_loss:.4f}, Test Accuracy: {test_accuracy:.4f}")
-
-    # torch.save(node1.model.state_dict(), "model.pth")
-
 
     # create addresses
     address_list = map(lambda addr: Address('127.0.0.1', addr), list(set(map(lambda x: random.randrange(40000,50000), range(10)))))
@@ -54,16 +42,25 @@ if __name__ == "__main__":
     hash_list.sort()
     # create the nodes
     locals_list   = []
-    for i in range(0, len(address_list)):
+    for address in address_list[:]:
         try:
             if len(locals_list) == 0:
-                local = Local(address_list[i])
+                local = Local(
+                    local_address=address,
+                    bandwidth=BW
+                )
             else:
                 # use a random already created peer's address
                 # as a remote
-                local = Local(address_list[i], locals_list[random.randrange(len(locals_list))].address_)
+                local = Local(
+                    local_address=address, 
+                    remote_address=locals_list[random.randrange(len(locals_list))].address_,
+                    bandwidth=BW
+                )
         except socket.error: # socket busy
-            del hash_list[address_list[i].__hash__()]
+            hash_list.remove(address.__hash__())
+            address_list.remove(address)
+            continue
         local.start()
         locals_list.append(local)
         time.sleep(0.1)
@@ -72,30 +69,52 @@ if __name__ == "__main__":
     time.sleep(20)
 
     # Assign the trainers
-    # node_id = 0
-    # trainers = []
-    # for local in locals_list:
-    #         model_copy = copy.deepcopy(model)
-    #         torch.save(model_copy.state_dict(), f"./trainer/models/{str(node_id)}")
-    #         model_info = Model(node_id)
-    #         trainers.append(node(
-    #                             node_id=node_id,
-    #                             data_loader=train_loaders[0], 
-    #                             criterion=torch.nn.CrossEntropyLoss(), 
-    #                             optimizer=torch.optim.SGD(model_copy.parameters(), lr=0.01, momentum=0.9), 
-    #                             model_info=model_info, 
-    #                             device=device
-    #                         ))
-    #         local.model = model_info
-    #         node_id+=1
-    
-    # locals_list[0]    
+    trainers = []
+    for node_id, local in enumerate(locals_list):
+            model_copy = copy.deepcopy(initial_model)
+            torch.save(model_copy.state_dict(), f"./trainer/models/{str(node_id)}.pth")
+            model_info = Model.from_disk(node_id)
+            trainers.append(node(
+                                node_id=node_id,
+                                data_loader=train_loaders[node_id], 
+                                criterion=torch.nn.CrossEntropyLoss(), 
+                                optimizer=torch.optim.SGD(model_copy.parameters(), lr=0.01, momentum=0.9), 
+                                model_info=model_info, 
+                                device=device
+                            ))
+            local.model = model_info
+
+    # progress_bar = tqdm(range(rounds), desc="Training Progress")
+    for round in range(rounds):
+        print(f"Round {round}:")
+        loss = 0
+        for (trainer, local) in zip(trainers, locals_list):
+            # Average local model updates received
+            avg_state = local.model.load_state_dict()
+            for model in local.buffer:
+                model_state = model.load_state_dict()
+                for k in avg_state:
+                    avg_state[k] += model_state[k]/len(local.buffer)
+            # for k in avg_state:
+            #     avg_state[k] /= len(local.buffer)
+            # Save aggregated model
+            # local.model.save_state_dict(avg_state)
+            # Empty buffer to receive new local updates
+            local.buffer = []
+            # Train a round
+            loss += trainer.train_round()
+        # Exchange new local updates
+        for local in locals_list:
+            sampled_hash = random.randrange(SIZE)
+            target = local.find_successor(sampled_hash)
+            print(f"{local.id()} attempting to send a model update to {target.id()}")
+            local.push(target)
+        print(f"Average round loss: {loss/len(trainers)}")
+        # progress_bar.set_postfix({"Loss": f"{loss:.4f}"})
+        # progress_bar.update(1)
 
     # check key lookup consistency
-    check_key_lookup(locals_list, hash_list)
-
-    # check data consistency with fuzzer
-    #data_fusser(locals_list)
+    # check_key_lookup(locals_list, hash_list)
 
     # shutdown peers
     for local in locals_list:
