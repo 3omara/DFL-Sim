@@ -291,11 +291,11 @@ class Local:
 			if command == 'get_successors':
 				result = json.dumps(list(map(lambda address: address.__dict__, self.get_successors())))
 			if command == 'push':
-				time.sleep(model.size * 8/ self.bandwidth)
-				result = json.dumps(model)
+				time.sleep(self.model.size * 8/ self.bandwidth)
+				result = json.dumps(self.model)
 			if command == 'pull':
 				self.buffer.append(Model.from_disk(int(request)))
-				print(f"{self.id()} received a model from {Address(addr[0], addr[1]).__hash__()}")
+				# print(f"{self.id()} received a model update")
 				result = json.dumps(str(True))
 
 

@@ -11,7 +11,7 @@ class Model:
 
     @classmethod
     def from_disk(cls, id_, dir_path="./trainer/models"):
-        pattern = re.compile(rf"^{re.escape(str(id_))}.*")
+        pattern = re.compile(rf"^{re.escape(str(id_))}(?:[_.\-]|$)")
         for path in Path(dir_path).iterdir():
             if path.is_file() and pattern.match(path.name):
                 return cls(
