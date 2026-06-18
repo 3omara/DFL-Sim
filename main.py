@@ -19,7 +19,7 @@ import time
 
 if __name__ == "__main__":
     rounds = 100
-    BW = 10000
+    bw = 10000
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     initial_model = CNN().to(device)
     criterion = torch.nn.CrossEntropyLoss()
@@ -47,7 +47,7 @@ if __name__ == "__main__":
             if len(locals_list) == 0:
                 local = Local(
                     local_address=address,
-                    bandwidth=BW
+                    bandwidth=bw
                 )
             else:
                 # use a random already created peer's address
@@ -55,7 +55,7 @@ if __name__ == "__main__":
                 local = Local(
                     local_address=address, 
                     remote_address=locals_list[random.randrange(len(locals_list))].address_,
-                    bandwidth=BW
+                    bandwidth=bw
                 )
         except socket.error: # socket busy
             hash_list.remove(address.__hash__())
@@ -84,6 +84,7 @@ if __name__ == "__main__":
                             ))
             local.model = model_info
 
+
     # progress_bar = tqdm(range(rounds), desc="Training Progress")
     for round in range(rounds):
         print(f"Round {round}:")
@@ -94,7 +95,7 @@ if __name__ == "__main__":
             for model in local.buffer:
                 model_state = model.load_state_dict()
                 for k in avg_state:
-                    avg_state[k] += model_state[k]/len(local.buffer)
+                    avg_state[k] += model_state[k]/(len(local.buffer)+1)
             # for k in avg_state:
             #     avg_state[k] /= len(local.buffer)
             # Save aggregated model
