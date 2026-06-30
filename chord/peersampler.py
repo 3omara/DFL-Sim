@@ -11,4 +11,4 @@ class PeerSampler(Local):
         sampled_id = random.randrange(SIZE)
         remote = self.find_successor(sampled_id)
         status = remote.push(self.model)
-        self.log(f"Sending {self.model} to {remote.address}: {status}")
+        # self.log(f"Sending {self.model} to {remote.address}: {status}")

@@ -1,5 +1,6 @@
 from chord.settings import SIZE
 import hashlib
+from networking.address import Address
 
 # Helper function to determine if a key falls within a range
 def inrange(c, a, b):
@@ -12,10 +13,9 @@ def inrange(c, a, b):
 		return a <= c and c < b
 	return a <= c or c < b
 
-class Address:
+class ChordAddress(Address):
 	def __init__(self, ip, port):
-		self.ip = ip
-		self.port = int(port)
+		super().__init__(ip, port)
 
 	def __hash__(self):
 		return int(hashlib.sha1((f"{self.ip}:{self.port}").encode()).hexdigest(), 16) % SIZE
@@ -25,6 +25,3 @@ class Address:
 
 	def __eq__(self, other):
 		return other.__hash__() == self.__hash__()
-
-	def __str__(self):
-		return f"[\"{self.ip}\", {self.port}]"
