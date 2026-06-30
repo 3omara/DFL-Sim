@@ -1,6 +1,7 @@
 import time
 import socket
 import sys
+from functools import wraps
 
 def repeat_and_sleep(sleep_time):
     def decorator(func):
@@ -32,4 +33,14 @@ def retry_on_socket_error(retries):
                 self.shutdown_ = True
                 sys.exit(-1)
         return inner
-    return decorator       
+    return decorator
+
+def repeat_until_shutdown(func):
+    @wraps(func)
+    def inner (self, *args, **kwargs):
+        while not self.shutdown_:
+            ret = func(self, *args, **kwargs)
+            if not ret:
+                break
+    return inner
+            
