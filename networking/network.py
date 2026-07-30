@@ -1,25 +1,62 @@
 import time
 import socket
 import sys
+import pickle
+from typing import Any
+from address import Address
+from helpers import log_sampler
+from settings import log_mean, log_sigma, latency
 
-# reads from socket until "\r\n"
-def read_from_socket(s: socket.socket):
-	result = ""
-	while 1:
-		data = s.recv(256)
-		message = data.decode("utf-8")
-		if message[-2:] == "\r\n":
-			result += message[:-2]
-			break
-		result += message
-#	if result != "":
-#		print "read : %s" % result
-	return result
+class Transmission:
+	_link_registry: dict[tuple[Address, Address], float] = {}
 
-# sends all on socket, adding "\r\n"
-def send_to_socket(s: socket.socket, msg: any):
-#	print "respond : %s" % msg
-	s.sendall((str(msg) + "\r\n").encode("utf-8"))
+	@classmethod
+	def get_transmission_speed(cls, source: Address, target: Address):
+		if (source, target) not in cls._link_registry:
+			cls._link_registry[(source, target)] = log_sampler(log_mean, log_sigma)
+		return cls._link_registry[(source, target)]
+
+# class Latency
+	
+def recv_exact(s: socket.socket, n: int) -> bytes:
+	data = bytearray()
+	while len(data) < n:
+		chunk = s.recv(n - len(data))
+		if not chunk:
+			raise ConnectionError("Socket closed")
+		data.extend(chunk)
+	
+	return bytes(data)
+
+def read_from_socket(s: socket.socket) -> bytes:
+	header = int.from_bytes(recv_exact(s, 4), "big")
+	data = recv_exact(s, header)
+	return data
+
+def send_to_socket(s: socket.socket, msg: Any):
+	data = pickle.dumps(msg)
+	header = (len(data)).to_bytes(4, "big")
+	s.sendall(header)
+	s.sendall(data)
+
+def send_to_socket_bandwidth_limited(
+		s: socket.socket, 
+		msg: Any):
+	data = pickle.dumps(msg)
+	header = (len(data)).to_bytes(4, "big")
+	bandwidth_bps = Transmission.get_transmission_speed(
+		Address(*s.getsockname()),
+		Address(*s.getpeername()))
+	transmission_time = len(data) * 8/ bandwidth_bps + latency
+	start = time.perf_counter()
+	try:
+		s.sendall(header + data)
+	finally:
+		elapsed = time.perf_counter() - start
+		remaining = transmission_time - elapsed
+		if remaining > 0:
+			time.sleep(remaining)
+
 
 def repeat_and_sleep(sleep_time):
 	def decorator(func):
