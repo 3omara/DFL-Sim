@@ -1,4 +1,4 @@
-from chord.settings import SIZE
+from topology.chord.settings import SIZE
 import hashlib
 from networking.address import Address
 

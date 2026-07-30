@@ -1,7 +1,7 @@
-from chord.settings import SIZE
-from chord.address import inrange
-from chord.chord import Local
-from chord.remote import Remote
+from topology.chord.settings import SIZE
+from topology.chord.address import inrange
+from topology.chord.chord import Local
+from topology.chord.remote import Remote
 import random
 import time
 from trainer.model import Model

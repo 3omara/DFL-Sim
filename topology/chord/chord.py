@@ -1,17 +1,17 @@
 #!/bin/python
 import sys
-import json
 import socket
 import threading
 import random
 import time
 
-from chord.address import Address, inrange
-from chord.remote import Remote
-from chord.settings import *
-from chord.network import *
-from abc import ABC, abstractmethod
+from topology.chord.address import inrange, ChordAddress as Address
+from topology.chord.remote import ChordRemote as Remote
+from topology.chord.settings import *
+from networking.network import *
 from trainer.model import Model
+from topology.node import Node
+from typing import Any
 
 def repeat_and_sleep(sleep_time):
 	def decorator(func):
@@ -25,14 +25,6 @@ def repeat_and_sleep(sleep_time):
 					return
 		return inner
 	return decorator
-
-# def delay(sleep_time):
-# 	def decorator(func):
-# 		def inner(self, *args, **kwargs):
-# 			time.sleep(sleep_time)
-# 			return func(self, *args, **kwargs)
-# 		return inner
-# 	return decorator
 
 def retry_on_socket_error(retry_limit):
 	def decorator(func):
@@ -59,66 +51,37 @@ class Daemon(threading.Thread):
 		threading.Thread.__init__(self)
 		self.obj_ = obj
 		self.method_ = method
+		self.daemon = True
 
 	def run(self):
 		getattr(self.obj_, self.method_)()
 
 # class representing a local peer
 #class Local(ABC):
-class Local:
-	def __init__(self, local_address: Address, remote_address: Address = None, bandwidth = None, model = None):
-		self.address_ = local_address
-		self.shutdown_ = False
+class Local(Node):
+	def __init__(self, local_address: Address, remote_address: Address, model: Model, trainer_kwargs: dict[str, Any]):
+		super().__init__(local_address, model, trainer_kwargs)
 		# list of successors
 		self.successors_: list[Address] = []
-		# join the DHT
-		# we don't have deamons until we start
-		self.daemons_ = {}
 		# initially no commands
 		self.command_ = []
 		self.finger_: list[Remote] = []
-		self.model: Model = model
-		self.buffer: list[Model] = [] # Received models
-		self.bandwidth = bandwidth # bps
+		# join the DHT
 		self.join(remote_address)
 
-	# @abstractmethod
-	# def model_exchange(self):
-	# 	pass
+	# # logging function
+	# def log(self, info: str):
+	# 	f = open("/tmp/chord.log", "a+")
+	# 	f.write(str(self.id()) + " : " +  info + "\n")
+	# 	f.close()
 
-	def push(self, remote: Remote):
-		remote.push(self.model)
+	@property
+	def daemon_methods(self) -> list[str]:
+		return ["run", "fix_fingers", "stabilize", "update_successors"]
+
+	def id(self, offset: int = 0) -> str:
+		return (self.address_.__hash__() + offset) % SIZE
 	
-	# is this id within our range?
-	def is_ours(self, id: int) -> bool:
-		assert id >= 0 and id < SIZE
-		return inrange(id, self.predecessor_.id(1), self.id(1))
-
-	def shutdown(self):
-		self.shutdown_ = True
-		self.socket_.shutdown(socket.SHUT_RDWR)
-		self.socket_.close()
-
-	# logging function
-	def log(self, info: str):
-		f = open("/tmp/chord.log", "a+")
-		f.write(str(self.id()) + " : " +  info + "\n")
-		f.close()
-
-	def start(self):
-		# start the daemons
-		self.daemons_['run'] = Daemon(self, 'run')
-		self.daemons_['fix_fingers'] = Daemon(self, 'fix_fingers')
-		self.daemons_['stabilize'] = Daemon(self, 'stabilize')
-		self.daemons_['update_successors'] = Daemon(self, 'update_successors')
-		for key in self.daemons_:
-			self.daemons_[key].start()
-
-		self.log("started")
-
-	def ping(self) -> bool:
-		return True
-
 	def join(self, remote_address: Address = None):
 		# initially just set successor
 		self.finger_ = list(map(lambda x: None, range(LOGSIZE)))
@@ -130,12 +93,17 @@ class Local:
 			self.finger_[0] = remote.find_successor(self.id())
 		else:
 			self.finger_[0] = self
-		self.log("joined")
+		# self.log("joined")
+
+	# is this id within our range?
+	def is_ours(self, id: int) -> bool:
+		assert id >= 0 and id < SIZE
+		return inrange(id, self.predecessor_.id(1), self.id(1))
 
 	@repeat_and_sleep(STABILIZE_INT)
 	@retry_on_socket_error(STABILIZE_RET)
 	def stabilize(self) -> bool:
-		self.log("stabilize")
+		# self.log("stabilize")
 		suc = self.successor()
 		# We may have found that x is our new successor iff
 		# - x = pred(suc(n))
@@ -152,7 +120,7 @@ class Local:
 		   x.ping():
 			self.finger_[0] = x
 		# We notify our new successor about us
-		self.successor().notify(self)
+		self.successor().notify(Remote(self.address_))
 		# Keep calling us
 		return True
 
@@ -163,7 +131,7 @@ class Local:
 		# - the new node r is in the range (pred(n), n)
 		# OR
 		# - our previous predecessor is dead
-		self.log("notify")
+		# self.log("notify")
 		if remote.id() == self.id():
 			return
 		if self.predecessor() == None or \
@@ -174,7 +142,7 @@ class Local:
 	@repeat_and_sleep(FIX_FINGERS_INT)
 	def fix_fingers(self) -> bool:
 		# Randomly select an entry in finger_ table and update its value
-		self.log("fix_fingers")
+		# self.log("fix_fingers")
 		i = random.randrange(LOGSIZE - 1) + 1
 		self.finger_[i] = self.find_successor(self.id(1<<i))
 		# Keep calling us
@@ -183,7 +151,7 @@ class Local:
 	@repeat_and_sleep(UPDATE_SUCCESSORS_INT)
 	@retry_on_socket_error(UPDATE_SUCCESSORS_RET)
 	def update_successors(self) -> bool:
-		self.log("update successor")
+		# self.log("update successor")
 		suc = self.successor()
 		# if we are not alone in the ring, calculate
 		if suc.id() != self.id():
@@ -196,11 +164,8 @@ class Local:
 		return True
 
 	def get_successors(self) -> list[Address]:
-		self.log("get_successors")
+		# self.log("get_successors")
 		return list(map(lambda node: Address(node.address_.ip, node.address_.port), self.successors_[:N_SUCCESSORS-1]))
-
-	def id(self, offset: int = 0) -> str:
-		return (self.address_.__hash__() + offset) % SIZE
 
 	def successor(self) -> Remote:
 		# We make sure to return an existing successor, there `might`
@@ -221,7 +186,7 @@ class Local:
 		# The successor of a key can be us iff
 		# - we have a pred(n)
 		# - id is in (pred(n), n]
-		self.log("find_successor")
+		# self.log("find_successor")
 		if self.predecessor() and \
 		   inrange(id, self.predecessor().id(1), self.id(1)):
 			return Remote(self.address_)
@@ -230,7 +195,7 @@ class Local:
 
 	#@retry_on_socket_error(FIND_PREDECESSOR_RET)
 	def find_predecessor(self, id: int) -> Remote:
-		self.log("find_predecessor")
+		# self.log("find_predecessor")
 		node = self
 		# If we are alone in the ring, we are the pred(id)
 		if node.successor().id() == node.id():
@@ -242,7 +207,7 @@ class Local:
 	def closest_preceding_finger(self, id: int) -> Remote:
 		# first fingers in decreasing distance, then successors in
 		# increasing distance.
-		self.log("closest_preceding_finger")
+		# self.log("closest_preceding_finger")
 		for remote in reversed(self.successors_ + self.finger_):
 			if remote != None and inrange(remote.id(), self.id(1), id) and remote.ping():
 				return remote
@@ -256,7 +221,7 @@ class Local:
 		self.socket_.listen(10)
 
 		while 1:
-			self.log("run loop")
+			# self.log("run loop")
 			try:
 				conn, addr = self.socket_.accept()
 			except socket.error:
@@ -264,66 +229,55 @@ class Local:
 				break
 
 			request = read_from_socket(conn)
-			command = request.split(' ')[0]
+			data = pickle.loads(request)
+			command = data["method"]
+			response = {"ok": True, "result": None}
 
-			# we take the command out
-			request = request[len(command) + 1:]
-
-			# defaul : "" = not respond anything
-			result = json.dumps("")
-			if command == 'get_successor':
-				successor = self.successor()
-				result = json.dumps(successor.address_.__dict__)
-			if command == 'get_predecessor':
-				# we can only reply if we have a predecessor
-				if self.predecessor_ != None:
-					predecessor = self.predecessor_
-					result = json.dumps(predecessor.address_.__dict__)
-			if command == 'find_successor':
-				successor = self.find_successor(int(request))
-				result = json.dumps(successor.address_.__dict__)
-			if command == 'closest_preceding_finger':
-				closest = self.closest_preceding_finger(int(request))
-				result = json.dumps(closest.address_.__dict__)
-			if command == 'notify':
-				npredecessor = Address(request.split(' ')[0], int(request.split(' ')[1]))
-				self.notify(Remote(npredecessor))
-			if command == 'get_successors':
-				result = json.dumps(list(map(lambda address: address.__dict__, self.get_successors())))
-			if command == 'push':
-				time.sleep(self.model.size * 8/ self.bandwidth)
-				result = json.dumps(self.model)
-			if command == 'pull':
-				self.buffer.append(Model.from_disk(int(request)))
-				# print(f"{self.id()} received a model update")
-				result = json.dumps(str(True))
-
+			try:
+				if command == 'successor':
+					successor = self.successor()
+					response["result"] = successor.address_
+				if command == 'predecessor':
+					# we can only reply if we have a predecessor
+					if self.predecessor_ != None:
+						predecessor = self.predecessor_
+						response["result"] = predecessor.address_
+				if command == 'find_successor':
+					successor = self.find_successor(data["id"])
+					response["result"] = successor.address_
+				if command == 'closest_preceding_finger':
+					closest = self.closest_preceding_finger(data["id"])
+					response["result"] = closest.address_
+				if command == 'notify':
+					npredecessor = Address(data["ip"], data["port"])
+					self.notify(Remote(npredecessor))
+				if command == 'get_successors':
+					response["result"] = self.get_successors()
+				if command == 'pull':
+					self.pull(data["message"])
+			except Exception as e:
+				response = {
+					"ok": False,
+					"error": str(e),
+				}	
 
 			# or it could be a user specified operation
-			for t in self.command_:
-				if command == t[0]:
-					result = t[1](request)
+			# for t in self.command_:
+			# 	if command == t[0]:
+			# 		result = t[1](request)
 
-			send_to_socket(conn, result)
+			send_to_socket(conn, response)
 			conn.close()
 
 			if command == 'shutdown':
 				self.socket_.close()
 				self.shutdown_ = True
-				self.log("shutdown started")
+				# self.log("shutdown started")
 				break
-		self.log("execution terminated")
+		# self.log("execution terminated")
 
-	def register_command(self, cmd, callback):
-		self.command_.append((cmd, callback))
+	# def register_command(self, cmd, callback):
+	# 	self.command_.append((cmd, callback))
 
-	def unregister_command(self, cmd):
-		self.command_ = filter(lambda t: True if t[0] != cmd else False, self.command_)
-
-# if __name__ == "__main__":
-# 	import sys
-# 	if len(sys.argv) == 2:
-# 		local = Local(Address("127.0.0.1", sys.argv[1]))
-# 	else:
-# 		local = Local(Address("127.0.0.1", sys.argv[1]), Address("127.0.0.1", sys.argv[2]))
-# 	local.start()
+	# def unregister_command(self, cmd):
+	# 	self.command_ = filter(lambda t: True if t[0] != cmd else False, self.command_)

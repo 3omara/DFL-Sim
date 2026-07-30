@@ -1,6 +1,6 @@
-from chord.chord import Local
+from topology.chord.chord import Local
 import random
-from chord.settings import SIZE
+from topology.chord.settings import SIZE
 
 class PeerSampler(Local):
     def __init__(self, local_address, bandwidth, remote_address = None, model = None):
