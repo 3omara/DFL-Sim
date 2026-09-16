@@ -1,7 +1,6 @@
 #!/bin/python
 import sys
 import socket
-import threading
 import random
 import time
 
@@ -11,7 +10,7 @@ from topology.chord.settings import *
 from networking.network import *
 from trainer.model import Model
 from topology.node import Node
-from typing import Any
+from typing import Any, Optional
 
 def repeat_and_sleep(sleep_time):
 	def decorator(func):
@@ -44,30 +43,18 @@ def retry_on_socket_error(retry_limit):
 		return inner
 	return decorator
 
-
-# deamon to run Local's run method
-class Daemon(threading.Thread):
-	def __init__(self, obj, method):
-		threading.Thread.__init__(self)
-		self.obj_ = obj
-		self.method_ = method
-		self.daemon = True
-
-	def run(self):
-		getattr(self.obj_, self.method_)()
-
 # class representing a local peer
 #class Local(ABC):
 class Local(Node):
-	def __init__(self, local_address: Address, remote_address: Address, model: Model, trainer_kwargs: dict[str, Any]):
-		super().__init__(local_address, model, trainer_kwargs)
+	def __init__(self, address: Address, model: Model, trainer_kwargs: dict[str, Any]):
+		super().__init__(address, model, trainer_kwargs)
 		# list of successors
 		self.successors_: list[Address] = []
 		# initially no commands
 		self.command_ = []
 		self.finger_: list[Remote] = []
 		# join the DHT
-		self.join(remote_address)
+		# self.join(remote_address)
 
 	# # logging function
 	# def log(self, info: str):
@@ -82,7 +69,7 @@ class Local(Node):
 	def id(self, offset: int = 0) -> str:
 		return (self.address_.__hash__() + offset) % SIZE
 	
-	def join(self, remote_address: Address = None):
+	def join(self, remote_address: Optional[Address] = None):
 		# initially just set successor
 		self.finger_ = list(map(lambda x: None, range(LOGSIZE)))
 
@@ -158,7 +145,7 @@ class Local(Node):
 			successors = [suc]
 			suc_list = suc.get_successors()
 			if suc_list and len(suc_list):
-				successors += suc_list
+				successors += [Remote(suc) for suc in suc_list]
 			# if everything worked, we update
 			self.successors_ = successors
 		return True
@@ -217,6 +204,7 @@ class Local(Node):
 		# should have a threadpool here :/
 		# listen to incomming connections
 		self.socket_ = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+		self.socket_.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 		self.socket_.bind((self.address_.ip, int(self.address_.port)))
 		self.socket_.listen(10)
 
@@ -228,9 +216,12 @@ class Local(Node):
 				self.shutdown_ = True
 				break
 
-			request = read_from_socket(conn)
-			data = pickle.loads(request)
+			data = read_from_socket(conn)
+
 			command = data["method"]
+			if command == 'shutdown' or self.shutdown_:
+				break
+
 			response = {"ok": True, "result": None}
 
 			try:
@@ -260,24 +251,9 @@ class Local(Node):
 					"ok": False,
 					"error": str(e),
 				}	
-
-			# or it could be a user specified operation
-			# for t in self.command_:
-			# 	if command == t[0]:
-			# 		result = t[1](request)
+				print(f'Error: {str(e)}')
 
 			send_to_socket(conn, response)
 			conn.close()
 
-			if command == 'shutdown':
-				self.socket_.close()
-				self.shutdown_ = True
-				# self.log("shutdown started")
-				break
-		# self.log("execution terminated")
-
-	# def register_command(self, cmd, callback):
-	# 	self.command_.append((cmd, callback))
-
-	# def unregister_command(self, cmd):
-	# 	self.command_ = filter(lambda t: True if t[0] != cmd else False, self.command_)
+		self.socket_.close()

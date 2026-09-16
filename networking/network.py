@@ -3,9 +3,9 @@ import socket
 import sys
 import pickle
 from typing import Any
-from address import Address
+from networking.address import Address
+from networking.settings import log_mean, log_sigma, latency
 from helpers import log_sampler
-from settings import log_mean, log_sigma, latency
 
 class Transmission:
 	_link_registry: dict[tuple[Address, Address], float] = {}
@@ -18,20 +18,22 @@ class Transmission:
 
 # class Latency
 	
-def recv_exact(s: socket.socket, n: int) -> bytes:
+def recv_exact(s: socket.socket, n: int, raise_err: bool = True) -> bytes:
 	data = bytearray()
 	while len(data) < n:
 		chunk = s.recv(n - len(data))
-		if not chunk:
+		if not chunk and raise_err:
 			raise ConnectionError("Socket closed")
+		elif not chunk:
+			break
 		data.extend(chunk)
 	
 	return bytes(data)
 
-def read_from_socket(s: socket.socket) -> bytes:
-	header = int.from_bytes(recv_exact(s, 4), "big")
+def read_from_socket(s: socket.socket) -> Any:
+	header = int.from_bytes(recv_exact(s, 4, False), "big")
 	data = recv_exact(s, header)
-	return data
+	return pickle.loads(data)
 
 def send_to_socket(s: socket.socket, msg: Any):
 	data = pickle.dumps(msg)
@@ -48,6 +50,7 @@ def send_to_socket_bandwidth_limited(
 		Address(*s.getsockname()),
 		Address(*s.getpeername()))
 	transmission_time = len(data) * 8/ bandwidth_bps + latency
+	# s.sendall(header + data)
 	start = time.perf_counter()
 	try:
 		s.sendall(header + data)
